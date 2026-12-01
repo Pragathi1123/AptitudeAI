@@ -1,8 +1,8 @@
-
 import sqlite3
 import hashlib
 import secrets
 import hmac
+import re
 from datetime import datetime
 
 
@@ -19,7 +19,6 @@ def get_connection():
 # --------------------------------
 
 def create_table():
-
     conn = get_connection()
     cursor = conn.cursor()
 
@@ -46,7 +45,7 @@ def create_table():
         )
     """)
 
-    # Add user_id to an existing test_history table
+    # Add user_id to an existing test_history table if required
     cursor.execute("PRAGMA table_info(test_history)")
     columns = [column[1] for column in cursor.fetchall()]
 
@@ -55,6 +54,21 @@ def create_table():
             ALTER TABLE test_history
             ADD COLUMN user_id INTEGER
         """)
+
+    # Store questions already generated for each student.
+    # This history is intentionally kept when a test is restarted.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS question_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            topic TEXT NOT NULL,
+            difficulty TEXT NOT NULL,
+            question_text TEXT NOT NULL,
+            normalized_question TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE(user_id, topic, difficulty, normalized_question)
+        )
+    """)
 
     conn.commit()
     conn.close()
@@ -65,7 +79,6 @@ def create_table():
 # --------------------------------
 
 def hash_password(password, salt):
-
     return hashlib.pbkdf2_hmac(
         "sha256",
         password.encode("utf-8"),
@@ -79,7 +92,6 @@ def hash_password(password, salt):
 # --------------------------------
 
 def register_user(username, password):
-
     username = username.strip()
 
     if not username or not password:
@@ -95,7 +107,6 @@ def register_user(username, password):
     cursor = conn.cursor()
 
     try:
-
         cursor.execute("""
             INSERT INTO users (username, password_hash, salt)
             VALUES (?, ?, ?)
@@ -116,7 +127,6 @@ def register_user(username, password):
 # --------------------------------
 
 def verify_user(username, password):
-
     conn = get_connection()
     cursor = conn.cursor()
 
@@ -134,7 +144,6 @@ def verify_user(username, password):
 
     stored_hash = user[2]
     salt = user[3]
-
     entered_hash = hash_password(password, salt)
 
     if hmac.compare_digest(stored_hash, entered_hash):
@@ -147,12 +156,73 @@ def verify_user(username, password):
 
 
 # --------------------------------
-# 6. SAVE STUDENT TEST RESULT
+# 6. QUESTION HISTORY / DUPLICATE PREVENTION
+# --------------------------------
+
+def normalize_question(question_text):
+    """Normalize question text so simple case/spacing changes don't bypass checks."""
+    return re.sub(r"\\s+", " ", question_text.strip().lower())
+
+
+def get_recent_questions(user_id, topic, difficulty, limit=20):
+    """Return recent questions for this student and selected test settings."""
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT question_text
+        FROM question_history
+        WHERE user_id = ? AND topic = ? AND difficulty = ?
+        ORDER BY id DESC
+        LIMIT ?
+    """, (user_id, topic, difficulty, limit))
+
+    rows = cursor.fetchall()
+    conn.close()
+
+    return [row[0] for row in rows]
+
+
+def save_generated_question(user_id, topic, difficulty, question_text):
+    """
+    Save a generated question.
+    Returns False if the same normalized question already exists for this student,
+    topic and difficulty.
+    """
+    normalized = normalize_question(question_text)
+
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    try:
+        cursor.execute("""
+            INSERT INTO question_history
+            (user_id, topic, difficulty, question_text, normalized_question, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (
+            user_id,
+            topic,
+            difficulty,
+            question_text.strip(),
+            normalized,
+            datetime.now().strftime("%d-%m-%Y %I:%M %p")
+        ))
+        conn.commit()
+        return True
+
+    except sqlite3.IntegrityError:
+        return False
+
+    finally:
+        conn.close()
+
+
+# --------------------------------
+# 7. SAVE STUDENT TEST RESULT
 # --------------------------------
 
 def save_test_for_user(user_id, topic, difficulty, score, total):
-
-    accuracy = (score / total) * 100
+    accuracy = (score / total) * 100 if total else 0
 
     conn = get_connection()
     cursor = conn.cursor()
@@ -177,11 +247,10 @@ def save_test_for_user(user_id, topic, difficulty, score, total):
 
 
 # --------------------------------
-# 7. GET INDIVIDUAL STUDENT HISTORY
+# 8. GET INDIVIDUAL STUDENT HISTORY
 # --------------------------------
 
 def get_history_for_user(user_id):
-
     conn = get_connection()
     cursor = conn.cursor()
 
@@ -200,12 +269,11 @@ def get_history_for_user(user_id):
 
 
 # --------------------------------
-# 8. OLD FUNCTIONS (BACKWARD COMPATIBILITY)
+# 9. OLD FUNCTIONS (BACKWARD COMPATIBILITY)
 # --------------------------------
 
 def save_test(topic, difficulty, score, total):
-
-    accuracy = (score / total) * 100
+    accuracy = (score / total) * 100 if total else 0
 
     conn = get_connection()
     cursor = conn.cursor()
@@ -229,7 +297,6 @@ def save_test(topic, difficulty, score, total):
 
 
 def get_history():
-
     conn = get_connection()
     cursor = conn.cursor()
 

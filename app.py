@@ -34,9 +34,9 @@ st.set_page_config(
     layout="centered"
 )
 
-TOTAL_QUESTIONS = 5
+DEFAULT_TOTAL_QUESTIONS = 5
+SECONDS_PER_QUESTION = 120  # Two minutes per question
 database.create_table()
-TEST_DURATION = 600  # 10 minutes
 
 # --------------------------------
 # 3. SESSION STATE INITIALIZATION
@@ -53,7 +53,9 @@ defaults = {
     "deadline": None,
     "time_up": False,
     "result_saved": False,
-    "current_user": None
+    "current_user": None,
+    "selected_total_questions": DEFAULT_TOTAL_QUESTIONS,
+    "chat_messages": []
 }
 
 for key, value in defaults.items():
@@ -65,31 +67,10 @@ for key, value in defaults.items():
 # --------------------------------
 
 
-def generate_question(topic, difficulty):
-
-    prompt = f"""
-    Generate exactly one {difficulty} level multiple-choice
-    aptitude question from {topic}.
-
-    Return ONLY valid JSON in this format:
-
-    {{
-        "question": "Question text",
-        "options": {{
-            "A": "Option A",
-            "B": "Option B",
-            "C": "Option C",
-            "D": "Option D"
-        }},
-        "correct_option": "A",
-        "explanation": "Short explanation"
-    }}
-
-    Rules:
-    - Generate exactly four options.
-    - Only one option must be correct.
-    - Correct option must be A, B, C or D.
-    - Ensure the explanation is accurate.
+def generate_question(topic, difficulty, user_id):
+    """
+    Generate a question that has not already been shown to this student
+    for the selected topic and difficulty.
     """
 
     models = [
@@ -99,44 +80,215 @@ def generate_question(topic, difficulty):
     ]
 
     last_error = None
+    max_unique_attempts = 3
+
+    for generation_attempt in range(max_unique_attempts):
+
+        previous_questions = database.get_recent_questions(
+            user_id,
+            topic,
+            difficulty,
+            limit=20
+        )
+
+        previous_questions_text = (
+            json.dumps(previous_questions, ensure_ascii=False)
+            if previous_questions
+            else "No previous questions."
+        )
+
+        prompt = f"""
+        Generate exactly one original {difficulty} level multiple-choice
+        aptitude question from the topic: {topic}.
+
+        The following questions have ALREADY been shown to this student.
+        Do not repeat them, rewrite them with only different numbers,
+        or create a question with the same underlying problem structure:
+        {previous_questions_text}
+
+        Create a meaningfully different question. Vary the concept,
+        wording, context, values, and problem-solving approach.
+        If possible, select a subtopic that is different from the recent questions.
+
+        Return ONLY valid JSON in this format:
+
+        {{
+            "question": "Question text",
+            "options": {{
+                "A": "Option A",
+                "B": "Option B",
+                "C": "Option C",
+                "D": "Option D"
+            }},
+            "correct_option": "A",
+            "explanation": "Short step-by-step explanation"
+        }}
+
+        Rules:
+        - Generate exactly four options.
+        - Only one option must be correct.
+        - Correct option must be A, B, C or D.
+        - Ensure the answer and explanation are mathematically accurate.
+        - Do not include markdown or text outside the JSON.
+        """
+
+        duplicate_found = False
+        response_received = False
+
+        for model in models:
+            try:
+                print(
+                    f"Trying model: {model} "
+                    f"(unique question attempt {generation_attempt + 1})"
+                )
+
+                response = client.models.generate_content(
+                    model=model,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json"
+                    )
+                )
+
+                data = json.loads(response.text)
+
+                required_keys = [
+                    "question",
+                    "options",
+                    "correct_option",
+                    "explanation"
+                ]
+
+                if not all(key in data for key in required_keys):
+                    raise ValueError("Incomplete question received.")
+
+                if not isinstance(data["options"], dict) or set(data["options"].keys()) != {"A", "B", "C", "D"}:
+                    raise ValueError("Invalid answer options.")
+
+                if data["correct_option"] not in ["A", "B", "C", "D"]:
+                    raise ValueError("Invalid correct answer.")
+
+                if not isinstance(data["question"], str) or not data["question"].strip():
+                    raise ValueError("Question text is empty.")
+
+                response_received = True
+
+                # Save immediately so the question is remembered even if
+                # the student restarts or closes the test.
+                saved = database.save_generated_question(
+                    user_id,
+                    topic,
+                    difficulty,
+                    data["question"]
+                )
+
+                if saved:
+                    return data
+
+                print("Gemini returned a previously used question. Retrying...")
+                duplicate_found = True
+                break
+
+            except Exception as e:
+                last_error = e
+                error_text = str(e).upper()
+
+                if any(code in error_text for code in [
+                    "503",
+                    "UNAVAILABLE",
+                    "429",
+                    "RESOURCE_EXHAUSTED",
+                    "504",
+                    "DEADLINE_EXCEEDED"
+                ]):
+                    print(f"{model} is temporarily unavailable.")
+                    time.sleep(2)
+                    continue
+
+                raise
+
+        if not response_received and not duplicate_found:
+            raise Exception(
+                "All Gemini models are temporarily unavailable. "
+                f"Please try again. Details: {last_error}"
+            )
+
+    raise Exception(
+        "Gemini generated questions that were already used. "
+        "Please try again, or choose another topic or difficulty."
+    )
+
+
+# --------------------------------
+# 5. AI DOUBT-SOLVING CHATBOT
+# --------------------------------
+
+def generate_tutor_response(user_message, chat_messages):
+    """
+    Generate an aptitude tutor response while keeping recent chat context.
+    The conversation is stored in Streamlit session state.
+    """
+
+    models = [
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-3.6-flash"
+    ]
+
+    recent_messages = chat_messages[-12:]
+
+    conversation_text = ""
+    for message in recent_messages:
+        speaker = "Student" if message["role"] == "user" else "AptitudeAI Tutor"
+        conversation_text += f"{speaker}: {message['content']}\\n"
+
+    prompt = f"""
+You are AptitudeAI, a friendly and patient personal aptitude tutor for engineering
+students preparing for placement aptitude tests.
+
+Your responsibilities:
+- Answer questions about Quantitative Aptitude, Logical Reasoning,
+  Verbal Ability, and Data Interpretation.
+- Explain solutions in simple language, step by step.
+- Show the formula before substituting values when a formula is useful.
+- Explain why an answer is correct, not just give the final answer.
+- Share a shortcut or time-saving trick when relevant.
+- Use a small example when it helps the student understand.
+- If the student asks a follow-up, use the previous conversation for context.
+- If a question is unrelated to aptitude or learning, politely guide the student
+  back to aptitude practice.
+- Never invent a formula or pretend an uncertain answer is certain.
+- Keep the response clear, supportive, and well structured.
+
+Recent conversation:
+{conversation_text}
+
+Student's latest question:
+{user_message}
+
+Now answer the student's latest question as their personal aptitude tutor.
+"""
+
+    last_error = None
 
     for model in models:
-
         try:
-            print(f"Trying model: {model}")
+            print(f"Trying chatbot model: {model}")
 
             response = client.models.generate_content(
                 model=model,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json"
-                )
+                contents=prompt
             )
 
-            data = json.loads(response.text)
+            answer = (response.text or "").strip()
 
-            required_keys = [
-                "question",
-                "options",
-                "correct_option",
-                "explanation"
-            ]
+            if answer:
+                return answer
 
-            if not all(key in data for key in required_keys):
-                raise ValueError("Incomplete question received.")
-
-            if set(data["options"].keys()) != {"A", "B", "C", "D"}:
-                raise ValueError("Invalid answer options.")
-
-            if data["correct_option"] not in ["A", "B", "C", "D"]:
-                raise ValueError("Invalid correct answer.")
-
-            return data
+            raise ValueError("The AI tutor returned an empty response.")
 
         except Exception as e:
-
             last_error = e
-
             error_text = str(e).upper()
 
             if any(code in error_text for code in [
@@ -147,14 +299,14 @@ def generate_question(topic, difficulty):
                 "504",
                 "DEADLINE_EXCEEDED"
             ]):
-                print(f"{model} is temporarily unavailable.")
+                print(f"{model} is temporarily unavailable for chatbot.")
                 time.sleep(2)
                 continue
 
             raise
 
     raise Exception(
-        f"All Gemini models are temporarily unavailable. "
+        "All Gemini models are temporarily unavailable. "
         f"Please try again. Details: {last_error}"
     )
 
@@ -209,6 +361,7 @@ if st.session_state.current_user is None:
 
                 if user:
                     st.session_state.current_user = user
+                    st.session_state.chat_messages = []
                     restart_test()
                     st.success("Login successful!")
                     st.rerun()
@@ -262,6 +415,7 @@ st.sidebar.write(f"Welcome, **{st.session_state.current_user['username']}**!")
 
 if st.sidebar.button("🚪 Logout", key="student_logout_button"):
     restart_test()
+    st.session_state.chat_messages = []
     st.session_state.current_user = None
     st.rerun()
 
@@ -312,6 +466,70 @@ st.write(
 
 st.divider()
 
+# --------------------------------
+# AI DOUBT-SOLVING CHATBOT UI
+# --------------------------------
+
+st.header("🤖 AI Doubt-Solving Tutor")
+st.write(
+    "Have an aptitude doubt? Ask AptitudeAI for a simple explanation, "
+    "step-by-step solution, formula, or shortcut."
+)
+
+chat_col1, chat_col2 = st.columns([5, 1])
+
+with chat_col1:
+    st.caption("Your conversation stays available while you remain logged in.")
+
+with chat_col2:
+    if st.button("🗑️ Clear Chat", key="clear_chat_button"):
+        st.session_state.chat_messages = []
+        st.rerun()
+
+# Display earlier messages
+for chat_message in st.session_state.chat_messages:
+    with st.chat_message(chat_message["role"]):
+        st.markdown(chat_message["content"])
+
+# Accept a new student question
+student_message = st.chat_input(
+    "Ask an aptitude doubt... e.g. Explain percentages step by step"
+)
+
+if student_message:
+    st.session_state.chat_messages.append({
+        "role": "user",
+        "content": student_message
+    })
+
+    with st.chat_message("user"):
+        st.markdown(student_message)
+
+    with st.chat_message("assistant"):
+        with st.spinner("AptitudeAI is thinking..."):
+            try:
+                tutor_answer = generate_tutor_response(
+                    student_message,
+                    st.session_state.chat_messages[:-1]
+                )
+
+                st.markdown(tutor_answer)
+
+                st.session_state.chat_messages.append({
+                    "role": "assistant",
+                    "content": tutor_answer
+                })
+
+            except Exception as e:
+                error_message = (
+                    "Sorry, I couldn't generate a response right now. "
+                    "Please try again in a moment."
+                )
+                st.error(error_message)
+                print(f"Chatbot error: {e}")
+
+st.divider()
+
 st.header("Let's Start Practicing!")
 
 
@@ -335,8 +553,11 @@ if dashboard_history:
         record[4] for record in dashboard_history
     ) / total_tests
 
-    highest_score = max(
-        record[2] for record in dashboard_history
+    best_test = max(
+        dashboard_history,
+        key=lambda record: (
+            record[2] / record[3] if record[3] else 0
+        )
     )
 
     topic_scores = {}
@@ -362,8 +583,8 @@ if dashboard_history:
     )
 
     st.sidebar.metric(
-        "🏆 Highest Score",
-        f"{highest_score}/5"
+        "🏆 Best Test Score",
+        f"{best_test[2]}/{best_test[3]}"
     )
 
     st.sidebar.write(f"**Best Topic:** {best_topic}")
@@ -400,6 +621,21 @@ difficulty = st.selectbox(
     "Choose difficulty level",
     ["Easy", "Medium", "Hard"],
     disabled=st.session_state.question_id > 0
+)
+
+selected_total = st.selectbox(
+    "Choose number of questions",
+    [5, 10, 15, 20],
+    key="selected_total_questions",
+    disabled=st.session_state.question_id > 0
+)
+
+TOTAL_QUESTIONS = int(selected_total)
+TEST_DURATION = TOTAL_QUESTIONS * SECONDS_PER_QUESTION
+
+st.caption(
+    f"Your test will contain {TOTAL_QUESTIONS} questions "
+    f"with {TOTAL_QUESTIONS * 2} minutes on the timer."
 )
 
 st.divider()
@@ -453,7 +689,8 @@ if (
 
                 new_question = generate_question(
                     topic,
-                    difficulty
+                    difficulty,
+                    st.session_state.current_user["id"]
                 )
 
                 st.session_state.question = new_question
@@ -603,7 +840,8 @@ if st.session_state.question:
 
                         new_question = generate_question(
                             topic,
-                            difficulty
+                            difficulty,
+                            st.session_state.current_user["id"]
                         )
 
                         st.session_state.question = new_question
@@ -814,14 +1052,9 @@ history = database.get_history_for_user(st.session_state.current_user["id"])
 
 if history:
 
-    scores = [
-        record[2]
-        for record in reversed(history)
-    ]
-
     accuracies = [
         record[4]
-        for record in history
+        for record in reversed(history)
     ]
 
     average_accuracy = sum(accuracies) / len(accuracies)
@@ -840,17 +1073,17 @@ if history:
             f"{average_accuracy:.1f}%"
         )
 
-    st.subheader("Score Improvement")
+    st.subheader("Accuracy Improvement")
 
     chart_data = {
-        "Score": scores
+        "Accuracy (%)": accuracies
     }
 
     st.line_chart(chart_data)
 
     st.caption(
-        "Each point represents one completed test. "
-        "The maximum score is 5."
+        "Each point represents the accuracy from one completed test. "
+        "This makes tests with different question counts comparable."
     )
 
 else:
