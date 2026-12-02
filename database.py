@@ -1,3 +1,4 @@
+
 import sqlite3
 import hashlib
 import secrets
@@ -11,7 +12,9 @@ from datetime import datetime
 # --------------------------------
 
 def get_connection():
-    return sqlite3.connect("aptitudeai.db")
+    conn = sqlite3.connect("aptitudeai.db")
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
 
 
 # --------------------------------
@@ -55,8 +58,7 @@ def create_table():
             ADD COLUMN user_id INTEGER
         """)
 
-    # Store questions already generated for each student.
-    # This history is intentionally kept when a test is restarted.
+    # Question history
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS question_history (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -68,6 +70,47 @@ def create_table():
             created_at TEXT NOT NULL,
             UNIQUE(user_id, topic, difficulty, normalized_question)
         )
+    """)
+
+    # Chat conversations
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS chat_conversations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES users(id)
+                ON DELETE CASCADE
+        )
+    """)
+
+    # Individual chat messages
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS chat_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            conversation_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
+            content TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (conversation_id)
+                REFERENCES chat_conversations(id)
+                ON DELETE CASCADE,
+            FOREIGN KEY (user_id) REFERENCES users(id)
+                ON DELETE CASCADE
+        )
+    """)
+
+    # Indexes for faster chat retrieval
+    cursor.execute("""
+        CREATE INDEX IF NOT EXISTS idx_chat_user
+        ON chat_conversations(user_id)
+    """)
+
+    cursor.execute("""
+        CREATE INDEX IF NOT EXISTS idx_chat_messages
+        ON chat_messages(conversation_id)
     """)
 
     conn.commit()
@@ -156,16 +199,15 @@ def verify_user(username, password):
 
 
 # --------------------------------
-# 6. QUESTION HISTORY / DUPLICATE PREVENTION
+# 6. QUESTION HISTORY
 # --------------------------------
 
 def normalize_question(question_text):
-    """Normalize question text so simple case/spacing changes don't bypass checks."""
-    return re.sub(r"\\s+", " ", question_text.strip().lower())
+    """Normalize text to prevent simple case and spacing duplicates."""
+    return re.sub(r"\s+", " ", question_text.strip().lower())
 
 
 def get_recent_questions(user_id, topic, difficulty, limit=20):
-    """Return recent questions for this student and selected test settings."""
     conn = get_connection()
     cursor = conn.cursor()
 
@@ -184,11 +226,6 @@ def get_recent_questions(user_id, topic, difficulty, limit=20):
 
 
 def save_generated_question(user_id, topic, difficulty, question_text):
-    """
-    Save a generated question.
-    Returns False if the same normalized question already exists for this student,
-    topic and difficulty.
-    """
     normalized = normalize_question(question_text)
 
     conn = get_connection()
@@ -197,7 +234,8 @@ def save_generated_question(user_id, topic, difficulty, question_text):
     try:
         cursor.execute("""
             INSERT INTO question_history
-            (user_id, topic, difficulty, question_text, normalized_question, created_at)
+            (user_id, topic, difficulty, question_text,
+             normalized_question, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
         """, (
             user_id,
@@ -207,6 +245,7 @@ def save_generated_question(user_id, topic, difficulty, question_text):
             normalized,
             datetime.now().strftime("%d-%m-%Y %I:%M %p")
         ))
+
         conn.commit()
         return True
 
@@ -269,7 +308,149 @@ def get_history_for_user(user_id):
 
 
 # --------------------------------
-# 9. OLD FUNCTIONS (BACKWARD COMPATIBILITY)
+# 9. CREATE A CHAT CONVERSATION
+# --------------------------------
+
+def create_chat_conversation(user_id, title):
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    now = datetime.now().strftime("%d-%m-%Y %I:%M %p")
+
+    cursor.execute("""
+        INSERT INTO chat_conversations
+        (user_id, title, created_at, updated_at)
+        VALUES (?, ?, ?, ?)
+    """, (user_id, title, now, now))
+
+    conversation_id = cursor.lastrowid
+
+    conn.commit()
+    conn.close()
+
+    return conversation_id
+
+
+# --------------------------------
+# 10. GET STUDENT CONVERSATIONS
+# --------------------------------
+
+def get_chat_conversations(user_id):
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT id, title, created_at, updated_at
+        FROM chat_conversations
+        WHERE user_id = ?
+        ORDER BY id DESC
+    """, (user_id,))
+
+    conversations = cursor.fetchall()
+    conn.close()
+
+    return conversations
+
+
+# --------------------------------
+# 11. SAVE A CHAT MESSAGE
+# --------------------------------
+
+def save_chat_message(conversation_id, user_id, role, content):
+
+    if role not in ("user", "assistant"):
+        return False
+
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    try:
+        # Verify that this conversation belongs to the student
+        cursor.execute("""
+            SELECT id
+            FROM chat_conversations
+            WHERE id = ? AND user_id = ?
+        """, (conversation_id, user_id))
+
+        if cursor.fetchone() is None:
+            return False
+
+        now = datetime.now().strftime("%d-%m-%Y %I:%M %p")
+
+        cursor.execute("""
+            INSERT INTO chat_messages
+            (conversation_id, user_id, role, content, created_at)
+            VALUES (?, ?, ?, ?, ?)
+        """, (conversation_id, user_id, role, content, now))
+
+        cursor.execute("""
+            UPDATE chat_conversations
+            SET updated_at = ?
+            WHERE id = ? AND user_id = ?
+        """, (now, conversation_id, user_id))
+
+        conn.commit()
+        return True
+
+    finally:
+        conn.close()
+
+
+# --------------------------------
+# 12. GET MESSAGES FROM A CONVERSATION
+# --------------------------------
+
+def get_chat_messages(conversation_id, user_id):
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    # Check conversation ownership
+    cursor.execute("""
+        SELECT id
+        FROM chat_conversations
+        WHERE id = ? AND user_id = ?
+    """, (conversation_id, user_id))
+
+    if cursor.fetchone() is None:
+        conn.close()
+        return []
+
+    cursor.execute("""
+        SELECT role, content, created_at
+        FROM chat_messages
+        WHERE conversation_id = ? AND user_id = ?
+        ORDER BY id ASC
+    """, (conversation_id, user_id))
+
+    messages = cursor.fetchall()
+    conn.close()
+
+    return messages
+
+
+# --------------------------------
+# 13. DELETE A CHAT CONVERSATION
+# --------------------------------
+
+def delete_chat_conversation(conversation_id, user_id):
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        DELETE FROM chat_conversations
+        WHERE id = ? AND user_id = ?
+    """, (conversation_id, user_id))
+
+    deleted = cursor.rowcount > 0
+
+    conn.commit()
+    conn.close()
+
+    return deleted
+
+
+# --------------------------------
+# 14. OLD FUNCTIONS (BACKWARD COMPATIBILITY)
 # --------------------------------
 
 def save_test(topic, difficulty, score, total):

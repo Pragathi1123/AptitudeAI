@@ -31,7 +31,7 @@ client = genai.Client(
 st.set_page_config(
     page_title="AptitudeAI",
     page_icon="🧠",
-    layout="centered"
+    layout="wide"
 )
 
 DEFAULT_TOTAL_QUESTIONS = 5
@@ -55,7 +55,11 @@ defaults = {
     "result_saved": False,
     "current_user": None,
     "selected_total_questions": DEFAULT_TOTAL_QUESTIONS,
-    "chat_messages": []
+    "chat_messages": [],
+    "active_conversation_id": None,
+    "nav_page": "AI Doubt Solver",
+    "test_topic": "Quantitative Aptitude",
+    "test_difficulty": "Easy"
 }
 
 for key, value in defaults.items():
@@ -361,7 +365,9 @@ if st.session_state.current_user is None:
 
                 if user:
                     st.session_state.current_user = user
+                    st.session_state.nav_page = "AI Doubt Solver"
                     st.session_state.chat_messages = []
+                    st.session_state.active_conversation_id = None
                     restart_test()
                     st.success("Login successful!")
                     st.rerun()
@@ -409,19 +415,9 @@ if st.session_state.current_user is None:
     st.stop()
 
 
-# Logged-in student controls
-st.sidebar.title("👤 Student Account")
-st.sidebar.write(f"Welcome, **{st.session_state.current_user['username']}**!")
-
-if st.sidebar.button("🚪 Logout", key="student_logout_button"):
-    restart_test()
-    st.session_state.chat_messages = []
-    st.session_state.current_user = None
-    st.rerun()
-
 
 # --------------------------------
-# 6. COUNTDOWN TIMER
+# COUNTDOWN TIMER
 # --------------------------------
 
 @st.fragment(run_every="1s")
@@ -450,744 +446,546 @@ def show_timer():
 
         st.rerun(scope="app")
 
+
 # --------------------------------
-# 7. APPLICATION HEADER
+# LOGGED-IN STUDENT NAVIGATION
 # --------------------------------
 
-st.title("🧠 AptitudeAI")
+user_id = st.session_state.current_user["id"]
+username = st.session_state.current_user["username"]
 
-st.subheader(
-    "Smart AI-Powered Aptitude Practice Chatbot"
+# One shared design system for every page in AptitudeAI.
+# Keep these colors consistent across navigation, tests, chat and analytics.
+st.markdown("""
+<style>
+    :root {
+        --app-bg: #0b1120;
+        --sidebar-bg: #111a2b;
+        --panel-bg: #172338;
+        --panel-bg-soft: #1c2a40;
+        --accent: #7895ff;
+        --accent-hover: #91a8ff;
+        --accent-secondary: #9b8afb;
+        --text-main: #f1f5f9;
+        --text-muted: #9aa9bf;
+        --border: rgba(148, 163, 184, 0.20);
+    }
+
+    .stApp, [data-testid="stAppViewContainer"] {
+        background: var(--app-bg);
+        color: var(--text-main);
+    }
+    [data-testid="stHeader"] {
+        background: rgba(11, 17, 32, 0.92);
+    }
+    [data-testid="stSidebar"] {
+        background: var(--sidebar-bg);
+        border-right: 1px solid var(--border);
+    }
+    [data-testid="stSidebar"] * {
+        color: var(--text-main);
+    }
+    .main-title {
+        font-size: 2.1rem;
+        font-weight: 750;
+        letter-spacing: -0.04em;
+        color: var(--text-main);
+        margin-bottom: 0.2rem;
+    }
+    .muted-text, [data-testid="stCaptionContainer"] {
+        color: var(--text-muted);
+        font-size: 0.98rem;
+    }
+    .welcome-panel {
+        background: linear-gradient(135deg, #172a49 0%, #202342 100%);
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        padding: 1.5rem;
+        margin: 1.2rem 0;
+        color: var(--text-main);
+    }
+    .feature-card, [data-testid="stExpander"] {
+        background: var(--panel-bg);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        color: var(--text-main);
+    }
+    [data-testid="stMetric"] {
+        background: var(--panel-bg);
+        border: 1px solid var(--border);
+        padding: 14px 16px;
+        border-radius: 14px;
+    }
+    div.stButton > button, div[data-testid="stFormSubmitButton"] > button {
+        border-radius: 11px;
+        border: 1px solid var(--border);
+        font-weight: 650;
+        transition: all 0.18s ease;
+    }
+    div.stButton > button[kind="primary"],
+    div[data-testid="stFormSubmitButton"] > button[kind="primary"] {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #0b1120;
+    }
+    div.stButton > button[kind="primary"]:hover,
+    div[data-testid="stFormSubmitButton"] > button[kind="primary"]:hover {
+        background: var(--accent-hover);
+        border-color: var(--accent-hover);
+        color: #0b1120;
+    }
+    [data-testid="stChatInput"] textarea,
+    [data-testid="stTextInput"] input,
+    [data-testid="stTextArea"] textarea,
+    [data-testid="stNumberInput"] input {
+        background: var(--panel-bg);
+        color: var(--text-main);
+        border-color: var(--border);
+        border-radius: 11px;
+    }
+    [data-testid="stSelectbox"] > div > div {
+        background: var(--panel-bg);
+        border-color: var(--border);
+        border-radius: 11px;
+    }
+    [data-testid="stChatInput"] {
+        border-radius: 16px;
+    }
+    [data-testid="stProgressBar"] > div > div > div {
+        background: var(--accent);
+    }
+    [data-testid="stRadio"] label, [data-testid="stCheckbox"] label {
+        color: var(--text-main);
+    }
+    [data-testid="stAlert"] {
+        border-radius: 12px;
+        border: 1px solid var(--border);
+    }
+    hr {
+        border-color: var(--border);
+    }
+</style>
+""", unsafe_allow_html=True)
+
+# Sidebar brand and navigation.
+st.sidebar.markdown("# 🧠 AptitudeAI")
+st.sidebar.caption("Your personal aptitude learning assistant")
+st.sidebar.markdown(f"Welcome, **{username}**")
+st.sidebar.divider()
+
+navigation_items = [
+    "AI Doubt Solver",
+    "Take Aptitude Test",
+    "Previous Tests",
+    "Performance Analytics",
+    "Chat History"
+]
+
+if "nav_page" not in st.session_state:
+    st.session_state.nav_page = "AI Doubt Solver"
+
+page = st.sidebar.radio(
+    "NAVIGATION",
+    navigation_items,
+    key="nav_page",
+    label_visibility="visible"
 )
 
-st.write(
-    "Practice Smart, Think Fast, Succeed with AI!"
-)
+st.sidebar.divider()
 
-st.divider()
+# Small account summary in the sidebar.
+history_for_sidebar = database.get_history_for_user(user_id)
+if history_for_sidebar:
+    average_for_sidebar = sum(row[4] for row in history_for_sidebar) / len(history_for_sidebar)
+    st.sidebar.metric("Tests completed", len(history_for_sidebar))
+    st.sidebar.metric("Average accuracy", f"{average_for_sidebar:.1f}%")
+else:
+    st.sidebar.caption("Complete a test to start tracking your progress.")
+
+st.sidebar.divider()
+if st.sidebar.button("🚪 Logout", use_container_width=True, key="student_logout_button"):
+    restart_test()
+    st.session_state.chat_messages = []
+    st.session_state.active_conversation_id = None
+    st.session_state.current_user = None
+    st.rerun()
 
 # --------------------------------
-# AI DOUBT-SOLVING CHATBOT UI
+# CHAT HELPERS AND UI
 # --------------------------------
 
-st.header("🤖 AI Doubt-Solving Tutor")
-st.write(
-    "Have an aptitude doubt? Ask AptitudeAI for a simple explanation, "
-    "step-by-step solution, formula, or shortcut."
-)
+def load_conversation(conversation_id):
+    saved_messages = database.get_chat_messages(conversation_id, user_id)
+    st.session_state.active_conversation_id = conversation_id
+    st.session_state.chat_messages = [
+        {"role": row[0], "content": row[1]} for row in saved_messages
+    ]
 
-chat_col1, chat_col2 = st.columns([5, 1])
 
-with chat_col1:
-    st.caption("Your conversation stays available while you remain logged in.")
-
-with chat_col2:
-    if st.button("🗑️ Clear Chat", key="clear_chat_button"):
+def render_chat_history_sidebar():
+    st.sidebar.markdown("### 💬 Recent chats")
+    if st.sidebar.button("＋ New chat", use_container_width=True, key="new_chat_button"):
+        st.session_state.active_conversation_id = None
         st.session_state.chat_messages = []
         st.rerun()
 
-# Display earlier messages
-for chat_message in st.session_state.chat_messages:
-    with st.chat_message(chat_message["role"]):
-        st.markdown(chat_message["content"])
+    conversations = database.get_chat_conversations(user_id)
+    if not conversations:
+        st.sidebar.caption("Your saved conversations will appear here.")
+        return
 
-# Accept a new student question
-student_message = st.chat_input(
-    "Ask an aptitude doubt... e.g. Explain percentages step by step"
-)
-
-if student_message:
-    st.session_state.chat_messages.append({
-        "role": "user",
-        "content": student_message
-    })
-
-    with st.chat_message("user"):
-        st.markdown(student_message)
-
-    with st.chat_message("assistant"):
-        with st.spinner("AptitudeAI is thinking..."):
-            try:
-                tutor_answer = generate_tutor_response(
-                    student_message,
-                    st.session_state.chat_messages[:-1]
-                )
-
-                st.markdown(tutor_answer)
-
-                st.session_state.chat_messages.append({
-                    "role": "assistant",
-                    "content": tutor_answer
-                })
-
-            except Exception as e:
-                error_message = (
-                    "Sorry, I couldn't generate a response right now. "
-                    "Please try again in a moment."
-                )
-                st.error(error_message)
-                print(f"Chatbot error: {e}")
-
-st.divider()
-
-st.header("Let's Start Practicing!")
-
-
-# --------------------------------
-# STUDENT DASHBOARD (CURRENT STUDENT ONLY)
-# --------------------------------
-
-st.sidebar.title("🧠 AptitudeAI")
-
-st.sidebar.write("Student Dashboard")
-
-dashboard_history = database.get_history_for_user(st.session_state.current_user["id"])
-
-st.sidebar.divider()
-
-if dashboard_history:
-
-    total_tests = len(dashboard_history)
-
-    average_accuracy = sum(
-        record[4] for record in dashboard_history
-    ) / total_tests
-
-    best_test = max(
-        dashboard_history,
-        key=lambda record: (
-            record[2] / record[3] if record[3] else 0
-        )
-    )
-
-    topic_scores = {}
-
-    for record in dashboard_history:
-
-        name = record[0]
-        accuracy = record[4]
-
-        topic_scores.setdefault(name, []).append(accuracy)
-
-    best_topic = max(
-        topic_scores,
-        key=lambda name: sum(topic_scores[name]) /
-        len(topic_scores[name])
-    )
-
-    st.sidebar.metric("📚 Total Tests", total_tests)
-
-    st.sidebar.metric(
-        "🎯 Average Accuracy",
-        f"{average_accuracy:.1f}%"
-    )
-
-    st.sidebar.metric(
-        "🏆 Best Test Score",
-        f"{best_test[2]}/{best_test[3]}"
-    )
-
-    st.sidebar.write(f"**Best Topic:** {best_topic}")
-
-else:
-
-    st.sidebar.info(
-        "Complete your first test to see your dashboard statistics."
-    )
-
-st.sidebar.divider()
-
-st.sidebar.caption(
-    "Practice Smart, Think Fast, Succeed with AI!"
-)
-
-
-# --------------------------------
-# 8. TOPIC AND DIFFICULTY SELECTION
-# --------------------------------
-
-topic = st.selectbox(
-    "Choose your topic",
-    [
-        "Quantitative Aptitude",
-        "Logical Reasoning",
-        "Verbal Ability",
-        "Data Interpretation"
-    ],
-    disabled=st.session_state.question_id > 0
-)
-
-difficulty = st.selectbox(
-    "Choose difficulty level",
-    ["Easy", "Medium", "Hard"],
-    disabled=st.session_state.question_id > 0
-)
-
-selected_total = st.selectbox(
-    "Choose number of questions",
-    [5, 10, 15, 20],
-    key="selected_total_questions",
-    disabled=st.session_state.question_id > 0
-)
-
-TOTAL_QUESTIONS = int(selected_total)
-TEST_DURATION = TOTAL_QUESTIONS * SECONDS_PER_QUESTION
-
-st.caption(
-    f"Your test will contain {TOTAL_QUESTIONS} questions "
-    f"with {TOTAL_QUESTIONS * 2} minutes on the timer."
-)
-
-st.divider()
-
-# --------------------------------
-# 9. DISPLAY TIMER
-# --------------------------------
-
-if (
-    st.session_state.deadline is not None
-    and not st.session_state.test_finished
-):
-    show_timer()
-
-# --------------------------------
-# 10. TEST PROGRESS AND SCORE
-# --------------------------------
-
-attempted = st.session_state.attempted
-
-st.write(
-    f"**Questions completed: {attempted}/{TOTAL_QUESTIONS}**"
-)
-
-st.progress(attempted / TOTAL_QUESTIONS)
-
-st.metric(
-    "Your Score",
-    f"{st.session_state.score}/{TOTAL_QUESTIONS}"
-)
-
-# --------------------------------
-# 11. GENERATE FIRST QUESTION
-# --------------------------------
-
-if (
-    st.session_state.question is None
-    and not st.session_state.test_finished
-):
-
-    if st.button(
-        "🚀 Start / Generate Question",
-        disabled=st.session_state.attempted >= TOTAL_QUESTIONS
-    ):
-
-        try:
-
-            with st.spinner(
-                "Gemini is preparing your question..."
+    for conversation in conversations[:12]:
+        conversation_id, title = conversation[0], conversation[1]
+        left, right = st.sidebar.columns([5, 1])
+        with left:
+            if st.button(
+                f"💬 {title}",
+                key=f"open_chat_{conversation_id}",
+                use_container_width=True
             ):
-
-                new_question = generate_question(
-                    topic,
-                    difficulty,
-                    st.session_state.current_user["id"]
-                )
-
-                st.session_state.question = new_question
-
-                # Start timer after first question is generated
-                if st.session_state.deadline is None:
-
-                    st.session_state.deadline = (
-                        time.time() + TEST_DURATION
-                    )
-
-                st.session_state.question_id += 1
-
-            st.rerun()
-
-        except Exception as e:
-
-            st.error(
-                f"Unable to generate question: {e}"
-            )
-
-# --------------------------------
-# 12. DISPLAY QUESTION
-# --------------------------------
-
-if st.session_state.question:
-
-    q = st.session_state.question
-
-    st.divider()
-
-    st.subheader(
-        f"📝 Question {st.session_state.question_id} "
-        f"of {TOTAL_QUESTIONS}"
-    )
-
-    st.write(q["question"])
-
-    # --------------------------------
-    # 13. ANSWER SELECTION
-    # --------------------------------
-
-    if (
-        not st.session_state.submitted
-        and not st.session_state.test_finished
-    ):
-
-        with st.form(
-            key=f"answer_form_{st.session_state.question_id}"
-        ):
-
-            selected_answer = st.radio(
-                "Choose your answer:",
-                ["A", "B", "C", "D"],
-                format_func=lambda x:
-                    f"{x}) {q['options'][x]}",
-                index=None
-            )
-
-            submit = st.form_submit_button(
-                "Submit Answer"
-            )
-
-        if submit:
-
-            # Check timer before accepting the answer
-            if time.time() >= st.session_state.deadline:
-
-                st.session_state.test_finished = True
-                st.session_state.time_up = True
-                st.session_state.question = None
-
+                load_conversation(conversation_id)
+                st.rerun()
+        with right:
+            if st.button("🗑", key=f"delete_chat_{conversation_id}", help="Delete chat"):
+                database.delete_chat_conversation(conversation_id, user_id)
+                if st.session_state.active_conversation_id == conversation_id:
+                    st.session_state.active_conversation_id = None
+                    st.session_state.chat_messages = []
                 st.rerun()
 
-            elif selected_answer is None:
 
-                st.warning(
-                    "Please select an option first."
-                )
+def render_chat_interface():
+    st.markdown('<div class="main-title">🤖 What would you like to learn today?</div>', unsafe_allow_html=True)
+    st.markdown('<p class="muted-text">Ask an aptitude question and get a simple, step-by-step explanation.</p>', unsafe_allow_html=True)
 
-            else:
-
-                st.session_state.user_answer = selected_answer
-                st.session_state.attempted += 1
-                st.session_state.submitted = True
-
-                if selected_answer == q["correct_option"]:
-
-                    st.session_state.score += 1
-
-                if (
-                    st.session_state.attempted
-                    == TOTAL_QUESTIONS
-                ):
-
-                    st.session_state.test_finished = True
-
-                st.rerun()
-
-    # --------------------------------
-    # 14. DISPLAY ANSWER AND EXPLANATION
-    # --------------------------------
-
-    if st.session_state.submitted:
-
-        if (
-            st.session_state.user_answer
-            == q["correct_option"]
-        ):
-
-            st.success(
-                "🎉 Correct Answer! Well done!"
-            )
-
-        else:
-
-            correct = q["correct_option"]
-
-            st.error(
-                f"Incorrect! Correct answer: "
-                f"{correct}) {q['options'][correct]}"
-            )
-
-        st.info(
-            f"Explanation: {q['explanation']}"
-        )
-
-        st.write(
-            f"**Current score: "
-            f"{st.session_state.score}/"
-            f"{TOTAL_QUESTIONS}**"
-        )
-
-        # --------------------------------
-        # 15. NEXT QUESTION
-        # --------------------------------
-
-        if not st.session_state.test_finished:
-
-            if st.button("➡️ Next Question"):
-
-                try:
-
-                    with st.spinner(
-                        "Generating next question..."
-                    ):
-
-                        new_question = generate_question(
-                            topic,
-                            difficulty,
-                            st.session_state.current_user["id"]
-                        )
-
-                        st.session_state.question = new_question
-                        st.session_state.submitted = False
-                        st.session_state.user_answer = None
-                        st.session_state.question_id += 1
-
+    if not st.session_state.chat_messages:
+        st.markdown("""
+        <div class="welcome-panel">
+            <h3 style="margin-top:0;color:#f8fafc;">Welcome to AptitudeAI 👋</h3>
+            <p style="color:#cbd5e1;margin-bottom:0;">I'm your personal aptitude tutor. Ask me about Quantitative Aptitude, Logical Reasoning, Verbal Ability or Data Interpretation.</p>
+        </div>
+        """, unsafe_allow_html=True)
+        st.markdown("#### Try asking")
+        suggestion_cols = st.columns(2)
+        suggestions = [
+            "Explain percentages with an example",
+            "Teach me time and work shortcuts",
+            "How do I solve profit and loss questions?",
+            "Explain number series reasoning"
+        ]
+        for index, suggestion in enumerate(suggestions):
+            with suggestion_cols[index % 2]:
+                if st.button(suggestion, key=f"suggestion_{index}", use_container_width=True):
+                    st.session_state.pending_chat_prompt = suggestion
                     st.rerun()
 
-                except Exception as e:
+    for message in st.session_state.chat_messages:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
 
-                    st.error(
-                        f"Unable to generate question: {e}"
-                    )
+    typed_message = st.chat_input("Message AptitudeAI...")
+    student_message = typed_message or st.session_state.pop("pending_chat_prompt", None)
 
+    if student_message:
+        if st.session_state.active_conversation_id is None:
+            title = student_message.strip()[:45]
+            if len(student_message.strip()) > 45:
+                title += "..."
+            st.session_state.active_conversation_id = database.create_chat_conversation(user_id, title)
+
+        conversation_id = st.session_state.active_conversation_id
+        previous_context = list(st.session_state.chat_messages)
+        st.session_state.chat_messages.append({"role": "user", "content": student_message})
+        database.save_chat_message(conversation_id, user_id, "user", student_message)
+
+        with st.chat_message("user"):
+            st.markdown(student_message)
+        with st.chat_message("assistant"):
+            with st.spinner("AptitudeAI is thinking..."):
+                try:
+                    answer = generate_tutor_response(student_message, previous_context)
+                    st.markdown(answer)
+                    st.session_state.chat_messages.append({"role": "assistant", "content": answer})
+                    database.save_chat_message(conversation_id, user_id, "assistant", answer)
+                except Exception as error:
+                    st.error("Sorry, I couldn't generate a response right now. Please try again.")
+                    print(f"Chatbot error: {error}")
 
 # --------------------------------
-# 16. PERFORMANCE ANALYTICS
+# TEST CONFIGURATION AND TEST PAGE
 # --------------------------------
 
-if st.session_state.test_finished:
-        # Save the result only once
-    if not st.session_state.result_saved:
+def render_test_page():
+    st.markdown('<div class="main-title">📝 Aptitude Practice</div>', unsafe_allow_html=True)
+    st.markdown('<p class="muted-text">Configure your test in the sidebar, then begin when you are ready.</p>', unsafe_allow_html=True)
 
-        database.save_test_for_user(
-            st.session_state.current_user["id"],
-            topic,
-            difficulty,
-            st.session_state.score,
-            TOTAL_QUESTIONS
-        )
+    # Keep test settings in the sidebar as requested.
+    st.sidebar.markdown("### ⚙️ Test settings")
+    st.sidebar.selectbox(
+        "Choose topic",
+        ["Quantitative Aptitude", "Logical Reasoning", "Verbal Ability", "Data Interpretation"],
+        key="test_topic",
+        disabled=st.session_state.question_id > 0 and not st.session_state.test_finished
+    )
+    st.sidebar.selectbox(
+        "Difficulty level",
+        ["Easy", "Medium", "Hard"],
+        key="test_difficulty",
+        disabled=st.session_state.question_id > 0 and not st.session_state.test_finished
+    )
+    st.sidebar.selectbox(
+        "Number of questions",
+        [5, 10, 15, 20],
+        key="selected_total_questions",
+        disabled=st.session_state.question_id > 0 and not st.session_state.test_finished
+    )
 
-        st.session_state.result_saved = True
+    topic = st.session_state.test_topic
+    difficulty = st.session_state.test_difficulty
+    total_questions = int(st.session_state.selected_total_questions)
+    test_duration = total_questions * SECONDS_PER_QUESTION
 
-    st.divider()
+    # If a test has not started, show a welcome panel and start button.
+    if st.session_state.question_id == 0 and not st.session_state.test_finished:
+        st.markdown("""
+        <div class="welcome-panel">
+            <h2 style="color:#f8fafc;margin-top:0;">Ready to challenge yourself?</h2>
+            <p style="color:#cbd5e1;">Your test is personalized using your selected topic, question count and difficulty.</p>
+        </div>
+        """, unsafe_allow_html=True)
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Questions", total_questions)
+        c2.metric("Difficulty", difficulty)
+        c3.metric("Time limit", f"{total_questions * 2} min")
 
-    st.header("🏆 Test Completed!")
+    if st.session_state.deadline is not None and not st.session_state.test_finished:
+        show_timer()
 
-    if st.session_state.time_up:
-        st.warning("⏰ Time is up! Your test has ended.")
-
-    score = st.session_state.score
     attempted = st.session_state.attempted
+    st.write(f"**Progress: {attempted}/{total_questions} questions completed**")
+    st.progress(min(attempted / total_questions, 1.0))
 
-    incorrect = attempted - score
+    if st.session_state.question is None and not st.session_state.test_finished:
+        button_label = "🚀 Start Test" if st.session_state.question_id == 0 else "Generate Question"
+        if st.button(button_label, type="primary", use_container_width=True, disabled=attempted >= total_questions):
+            try:
+                with st.spinner("AptitudeAI is preparing your question..."):
+                    question = generate_question(topic, difficulty, user_id)
+                    st.session_state.question = question
+                    if st.session_state.deadline is None:
+                        st.session_state.deadline = time.time() + test_duration
+                    st.session_state.question_id += 1
+                st.rerun()
+            except Exception as error:
+                st.error(f"Unable to generate question: {error}")
 
-    accuracy = (
-        (score / attempted) * 100
-        if attempted > 0 else 0
-    )
+    if st.session_state.question:
+        q = st.session_state.question
+        st.divider()
+        st.subheader(f"Question {st.session_state.question_id} of {total_questions}")
+        st.markdown(f"### {q['question']}")
 
-    completion = (
-        attempted / TOTAL_QUESTIONS
-    ) * 100
+        if not st.session_state.submitted and not st.session_state.test_finished:
+            with st.form(key=f"answer_form_{st.session_state.question_id}"):
+                selected_answer = st.radio(
+                    "Choose your answer:", ["A", "B", "C", "D"],
+                    format_func=lambda option: f"{option}) {q['options'][option]}",
+                    index=None
+                )
+                submit = st.form_submit_button("Submit Answer", type="primary", use_container_width=True)
 
-    # Overall results
-    st.subheader("📊 Performance Dashboard")
+            if submit:
+                if st.session_state.deadline is not None and time.time() >= st.session_state.deadline:
+                    st.session_state.test_finished = True
+                    st.session_state.time_up = True
+                    st.session_state.question = None
+                    st.rerun()
+                elif selected_answer is None:
+                    st.warning("Please select an option first.")
+                else:
+                    st.session_state.user_answer = selected_answer
+                    st.session_state.attempted += 1
+                    st.session_state.submitted = True
+                    if selected_answer == q["correct_option"]:
+                        st.session_state.score += 1
+                    if st.session_state.attempted == total_questions:
+                        st.session_state.test_finished = True
+                    st.rerun()
 
-    col1, col2 = st.columns(2)
+        if st.session_state.submitted:
+            if st.session_state.user_answer == q["correct_option"]:
+                st.success("🎉 Correct answer! Well done!")
+            else:
+                correct = q["correct_option"]
+                st.error(f"Incorrect. Correct answer: {correct}) {q['options'][correct]}")
+            st.info(f"**Explanation:** {q['explanation']}")
+            st.write(f"Current score: **{st.session_state.score}/{total_questions}**")
 
-    with col1:
-        st.metric(
-            "Final Score",
-            f"{score}/{TOTAL_QUESTIONS}"
-        )
+            if not st.session_state.test_finished:
+                if st.button("➡️ Next Question", type="primary"):
+                    try:
+                        with st.spinner("Generating your next question..."):
+                            st.session_state.question = generate_question(topic, difficulty, user_id)
+                            st.session_state.submitted = False
+                            st.session_state.user_answer = None
+                            st.session_state.question_id += 1
+                        st.rerun()
+                    except Exception as error:
+                        st.error(f"Unable to generate question: {error}")
 
-    with col2:
-        st.metric(
-            "Accuracy",
-            f"{accuracy:.0f}%"
-        )
+    if st.session_state.test_finished:
+        if not st.session_state.result_saved:
+            database.save_test_for_user(user_id, topic, difficulty, st.session_state.score, total_questions)
+            st.session_state.result_saved = True
 
-    col3, col4 = st.columns(2)
+        attempted = st.session_state.attempted
+        score = st.session_state.score
+        incorrect = attempted - score
+        accuracy = (score / attempted * 100) if attempted else 0
+        completion = attempted / total_questions * 100
 
-    with col3:
-        st.metric(
-            "Correct Answers",
-            score
-        )
+        st.divider()
+        st.header("🏆 Test Completed!")
+        if st.session_state.time_up:
+            st.warning("⏰ Time is up! Your test has ended.")
+        a, b, c, d = st.columns(4)
+        a.metric("Final score", f"{score}/{total_questions}")
+        b.metric("Accuracy", f"{accuracy:.0f}%")
+        c.metric("Correct", score)
+        d.metric("Incorrect", incorrect)
+        st.write("Test completion")
+        st.progress(completion / 100)
 
-    with col4:
-        st.metric(
-            "Incorrect Answers",
-            incorrect
-        )
+        if accuracy >= 80:
+            st.success("Excellent performance! Try a higher difficulty next time.")
+        elif accuracy >= 60:
+            st.info("Good work! Keep practising to improve your accuracy.")
+        else:
+            st.warning("Revise the concepts and practise more questions in this topic.")
 
-    st.write("**Test Completion**")
-    st.progress(completion / 100)
+        if st.button("🔄 Start Another Test", type="primary"):
+            restart_test()
+            st.rerun()
 
-    st.write(
-        f"Completed {attempted} out of "
-        f"{TOTAL_QUESTIONS} questions."
-    )
-
-    st.divider()
-
-    # Performance feedback
-    st.subheader("🎯 Performance Analysis")
-
-    if accuracy >= 80:
-        st.success(
-            "Excellent! You have performed very well. "
-            "Try practising at a higher difficulty level."
-        )
-
-    elif accuracy >= 60:
-        st.info(
-            "Good performance! Continue practising "
-            "to improve your accuracy."
-        )
-
-    else:
-        st.warning(
-            "You need more practice. Revise the concepts "
-            "and try solving more questions."
-        )
-
-    # Improvement suggestions
-    st.subheader("💡 Improvement Suggestions")
-
-    st.write(f"**Selected Topic:** {topic}")
-    st.write(f"**Difficulty Level:** {difficulty}")
-
-    if incorrect > 0:
-        st.write(
-            f"- Review the concepts behind your "
-            f"{incorrect} incorrect answer(s)."
-        )
-
-    if accuracy >= 80:
-        st.write(
-            "- Try the next difficulty level."
-        )
-    else:
-        st.write(
-            "- Practise more questions in "
-            f"{topic}."
-        )
-
-    st.write(
-        "- Practise regularly to improve "
-        "your speed and accuracy."
-    )
-
-    st.divider()
-
-    st.write(
-        "Thank you for practising with AptitudeAI! ❤️"
-    )
-
-  
-
-
-    # --------------------------------
-    # 17. RESTART BUTTON
-    # --------------------------------
-
-    if st.button("🔄 Restart Test", key="restart_test_button"):
-
-        restart_test()
-
-        st.rerun()
-        
 # --------------------------------
-# 18.TEST HISTORY
+# PREVIOUS TESTS PAGE
 # --------------------------------
 
-st.divider()
+def render_previous_tests():
+    st.markdown('<div class="main-title">📚 Previous Tests</div>', unsafe_allow_html=True)
+    st.markdown('<p class="muted-text">Review your previous aptitude test attempts.</p>', unsafe_allow_html=True)
+    history = database.get_history_for_user(user_id)
+    if not history:
+        st.info("No previous tests yet. Complete your first aptitude test to see it here.")
+        return
 
-st.header("📚 Your Previous Test History")
-
-history = database.get_history_for_user(st.session_state.current_user["id"])
-
-if history:
-
-    st.write(f"Total tests completed: {len(history)}")
-
+    st.metric("Total tests completed", len(history))
     for record in history:
-
-        topic_name, level, score, total, accuracy, date = record
-
-        with st.expander(
-            f"{topic_name} | {score}/{total} | {accuracy:.0f}%"
-        ):
-
-            st.write(f"**Topic:** {topic_name}")
-            st.write(f"**Difficulty:** {level}")
-            st.write(f"**Score:** {score}/{total}")
-            st.write(f"**Accuracy:** {accuracy:.0f}%")
-            st.write(f"**Completed:** {date}")
-
-else:
-
-    st.info(
-        "No previous tests found. Complete your first test to see your history!"
-    )
-
+        topic_name, level, score, total, accuracy, completed_at = record
+        with st.expander(f"{topic_name}  •  {score}/{total}  •  {accuracy:.0f}%"):
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Score", f"{score}/{total}")
+            c2.metric("Accuracy", f"{accuracy:.1f}%")
+            c3.metric("Difficulty", level)
+            st.caption(f"Completed: {completed_at}")
 
 # --------------------------------
-# 19. PERFORMANCE PROGRESS CHART
+# ANALYTICS PAGE
 # --------------------------------
 
-st.divider()
+def render_analytics():
+    st.markdown('<div class="main-title">📈 Performance Analytics</div>', unsafe_allow_html=True)
+    st.markdown('<p class="muted-text">Understand your progress and find topics to improve.</p>', unsafe_allow_html=True)
+    history = database.get_history_for_user(user_id)
+    if not history:
+        st.info("Complete a few tests to unlock your performance analytics and recommendations.")
+        return
 
-st.header("📈 Performance Progress")
-
-history = database.get_history_for_user(st.session_state.current_user["id"])
-
-if history:
-
-    accuracies = [
-        record[4]
-        for record in reversed(history)
-    ]
-
+    accuracies = [record[4] for record in reversed(history)]
     average_accuracy = sum(accuracies) / len(accuracies)
+    best_attempt = max(history, key=lambda row: row[4])
+    a, b, c = st.columns(3)
+    a.metric("Tests completed", len(history))
+    b.metric("Average accuracy", f"{average_accuracy:.1f}%")
+    c.metric("Best accuracy", f"{best_attempt[4]:.1f}%")
 
-    col1, col2 = st.columns(2)
-
-    with col1:
-        st.metric(
-            "Total Tests",
-            len(history)
-        )
-
-    with col2:
-        st.metric(
-            "Average Accuracy",
-            f"{average_accuracy:.1f}%"
-        )
-
-    st.subheader("Accuracy Improvement")
-
-    chart_data = {
-        "Accuracy (%)": accuracies
-    }
-
-    st.line_chart(chart_data)
-
-    st.caption(
-        "Each point represents the accuracy from one completed test. "
-        "This makes tests with different question counts comparable."
-    )
-
-else:
-
-    st.info(
-        "Complete some tests to see your performance graph."
-    )
-    
-    
-# --------------------------------
-# 20. PERSONALIZED RECOMMENDATIONS
-# --------------------------------
-
-st.divider()
-
-st.header("🎯 Personalized Practice Recommendations")
-
-history = database.get_history_for_user(st.session_state.current_user["id"])
-
-if history:
+    st.subheader("Accuracy over time")
+    st.line_chart({"Accuracy (%)": accuracies})
 
     topic_scores = {}
-
     for record in history:
+        topic_scores.setdefault(record[0], []).append(record[4])
+    topic_averages = {name: sum(scores) / len(scores) for name, scores in topic_scores.items()}
 
-        topic_name = record[0]
-        accuracy = record[4]
-
-        if topic_name not in topic_scores:
-            topic_scores[topic_name] = []
-
-        topic_scores[topic_name].append(accuracy)
-
-    # Calculate average accuracy for each topic
-
-    topic_averages = {
-        topic: sum(scores) / len(scores)
-        for topic, scores in topic_scores.items()
-    }
-
-    st.subheader("📊 Topic-wise Performance")
-
+    st.subheader("Topic-wise performance")
     st.bar_chart(topic_averages)
 
-    # Find weakest topic
-
-    weakest_topic = min(
-        topic_averages,
-        key=topic_averages.get
-    )
+    weakest_topic = min(topic_averages, key=topic_averages.get)
+    strongest_topic = max(topic_averages, key=topic_averages.get)
+    left, right = st.columns(2)
+    left.markdown(f"<div class='feature-card'><b>🌟 Strongest topic</b><h3>{strongest_topic}</h3><p>{topic_averages[strongest_topic]:.1f}% average accuracy</p></div>", unsafe_allow_html=True)
+    right.markdown(f"<div class='feature-card'><b>🎯 Topic to improve</b><h3>{weakest_topic}</h3><p>{topic_averages[weakest_topic]:.1f}% average accuracy</p></div>", unsafe_allow_html=True)
 
     weakest_score = topic_averages[weakest_topic]
-
-    strongest_topic = max(
-        topic_averages,
-        key=topic_averages.get
-    )
-
-    st.subheader("💡 Your Learning Insights")
-
-    st.write(
-        f"**Strongest Topic:** {strongest_topic} "
-        f"({topic_averages[strongest_topic]:.1f}%)"
-    )
-
-    st.write(
-        f"**Topic to Improve:** {weakest_topic} "
-        f"({weakest_score:.1f}%)"
-    )
-
     if weakest_score < 50:
-
-        st.warning(
-            f"You need more practice in {weakest_topic}. "
-            "Start with Easy-level questions."
-        )
-
+        st.warning(f"Spend more time revising {weakest_topic}. Start with Easy-level practice.")
     elif weakest_score < 80:
-
-        st.info(
-            f"Your performance in {weakest_topic} "
-            "is improving. Continue with Medium-level questions."
-        )
-
+        st.info(f"Keep practising {weakest_topic} to improve your accuracy.")
     else:
+        st.success(f"Great work! You are performing strongly in {weakest_topic}.")
 
-        st.success(
-            f"Excellent performance in {weakest_topic}! "
-            "Try Hard-level questions."
-        )
+# --------------------------------
+# CHAT HISTORY PAGE
+# --------------------------------
 
-    st.subheader("🚀 Recommended Next Practice")
+def open_history_conversation(conversation_id):
+    load_conversation(conversation_id)
+    st.session_state.nav_page = "AI Doubt Solver"
 
-    st.write(
-        f"Your next practice topic should be "
-        f"**{weakest_topic}**."
-    )
 
-    st.write(
-        "Practise regularly to improve your overall placement aptitude score."
-    )
+def go_to_chat_home():
+    st.session_state.nav_page = "AI Doubt Solver"
 
-else:
 
-    st.info(
-        "Complete some tests to receive personalized recommendations."
-    )
+def render_chat_history_page():
+    st.markdown('<div class="main-title">💬 Chat History</div>', unsafe_allow_html=True)
+    st.markdown('<p class="muted-text">Open a previous doubt-solving conversation or delete one you no longer need.</p>', unsafe_allow_html=True)
+    conversations = database.get_chat_conversations(user_id)
+    if not conversations:
+        st.info("No saved conversations yet. Start a conversation with the AI Doubt Solver.")
+        st.button("Open AI Doubt Solver", type="primary", on_click=go_to_chat_home)
+        return
+
+    for conversation in conversations:
+        conversation_id, title, created_at, updated_at = conversation
+        col1, col2 = st.columns([5, 1])
+        with col1:
+            st.markdown(f"**{title}**")
+            st.caption(f"Last updated: {updated_at}")
+        with col2:
+            st.button(
+                "Open",
+                key=f"history_open_{conversation_id}",
+                use_container_width=True,
+                on_click=open_history_conversation,
+                args=(conversation_id,)
+            )
+        st.divider()
+
+# --------------------------------
+# RENDER SELECTED PAGE
+# --------------------------------
+
+if page == "AI Doubt Solver":
+    render_chat_history_sidebar()
+    render_chat_interface()
+elif page == "Take Aptitude Test":
+    render_test_page()
+elif page == "Previous Tests":
+    render_previous_tests()
+elif page == "Performance Analytics":
+    render_analytics()
+elif page == "Chat History":
+    render_chat_history_page()
+
+st.sidebar.caption("Practice Smart • Think Fast • Succeed with AI")
