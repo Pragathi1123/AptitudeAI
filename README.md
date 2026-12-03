@@ -1,5 +1,7 @@
 # 🧠 AptitudeAI – Smart AI-Powered Aptitude Practice Chatbot
 
+🚀 **Live Demo:** [Click here to use AptitudeAI](https://pragathi1123-aptitudeai-app-znyruk.streamlit.app/)
+
 AptitudeAI is an AI-powered web application designed to help students improve their aptitude skills through interactive practice tests, personalized performance analysis, and AI-generated questions.
 
 The application uses Google's Gemini API to generate aptitude questions and provides a student-friendly platform for practicing and improving problem-solving skills.
