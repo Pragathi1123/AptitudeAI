@@ -90,15 +90,18 @@ def generate_question(topic, difficulty, user_id):
     ]
 
     last_error = None
-    max_unique_attempts = 3
+    # One initial generation plus one retry if Gemini returns a duplicate.
+    max_unique_attempts = 2
 
     for generation_attempt in range(max_unique_attempts):
 
+        # A shorter history keeps the prompt small while still discouraging repeats.
+        # The database performs the final duplicate check before accepting a question.
         previous_questions = database.get_recent_questions(
             user_id,
             topic,
             difficulty,
-            limit=20
+            limit=8
         )
 
         previous_questions_text = (
@@ -234,10 +237,7 @@ def generate_question(topic, difficulty, user_id):
 # --------------------------------
 
 def generate_tutor_response(user_message, chat_messages):
-    """
-    Generate an aptitude tutor response while keeping recent chat context.
-    The conversation is stored in Streamlit session state.
-    """
+    """Stream an aptitude tutor response using recent conversation context."""
 
     models = [
         "gemini-3.5-flash-lite",
@@ -245,12 +245,13 @@ def generate_tutor_response(user_message, chat_messages):
         "gemini-3.6-flash"
     ]
 
-    recent_messages = chat_messages[-12:]
+    # Keep only the six most recent messages to reduce prompt size.
+    recent_messages = chat_messages[-6:]
 
     conversation_text = ""
     for message in recent_messages:
         speaker = "Student" if message["role"] == "user" else "AptitudeAI Tutor"
-        conversation_text += f"{speaker}: {message['content']}\\n"
+        conversation_text += f"{speaker}: {message['content']}\n"
 
     prompt = f"""
 You are AptitudeAI, a friendly and patient personal aptitude tutor for engineering
@@ -260,7 +261,7 @@ Your responsibilities:
 - Answer questions about Quantitative Aptitude, Logical Reasoning,
   Verbal Ability, and Data Interpretation.
 - Explain solutions in simple language, step by step.
-- Show the formula before substituting values when a formula is useful.
+- Show the formula before substituting values when useful.
 - Explain why an answer is correct, not just give the final answer.
 - Share a shortcut or time-saving trick when relevant.
 - Use a small example when it helps the student understand.
@@ -269,6 +270,7 @@ Your responsibilities:
   back to aptitude practice.
 - Never invent a formula or pretend an uncertain answer is certain.
 - Keep the response clear, supportive, and well structured.
+- Keep answers concise unless the student asks for more detail.
 
 Recent conversation:
 {conversation_text}
@@ -282,32 +284,36 @@ Now answer the student's latest question as their personal aptitude tutor.
     last_error = None
 
     for model in models:
+        received_content = False
         try:
-            print(f"Trying chatbot model: {model}")
+            print(f"Trying streaming chatbot model: {model}")
 
-            response = client.models.generate_content(
+            response_stream = client.models.generate_content_stream(
                 model=model,
                 contents=prompt
             )
 
-            answer = (response.text or "").strip()
+            for chunk in response_stream:
+                if chunk.text:
+                    received_content = True
+                    yield chunk.text
 
-            if answer:
-                return answer
+            if received_content:
+                return
 
             raise ValueError("The AI tutor returned an empty response.")
 
         except Exception as e:
             last_error = e
-            error_text = str(e).upper()
 
+            # Do not switch models after partial text has already been shown.
+            if received_content:
+                raise
+
+            error_text = str(e).upper()
             if any(code in error_text for code in [
-                "503",
-                "UNAVAILABLE",
-                "429",
-                "RESOURCE_EXHAUSTED",
-                "504",
-                "DEADLINE_EXCEEDED"
+                "503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED",
+                "504", "DEADLINE_EXCEEDED"
             ]):
                 print(f"{model} is temporarily unavailable for chatbot.")
                 time.sleep(2)
@@ -709,7 +715,9 @@ def render_chat_interface():
         with st.chat_message("assistant"):
             with st.spinner("AptitudeAI is thinking..."):
                 try:
-                    answer = generate_tutor_response(student_message, previous_context)
+                    answer = st.write_stream(
+                        generate_tutor_response(student_message, previous_context)
+                    )
                     st.markdown(answer)
                     st.session_state.chat_messages.append({"role": "assistant", "content": answer})
                     database.save_chat_message(conversation_id, user_id, "assistant", answer)
