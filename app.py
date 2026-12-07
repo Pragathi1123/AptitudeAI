@@ -1,4 +1,5 @@
 import database
+import textwrap
 import streamlit as st
 import os
 import json
@@ -349,87 +350,351 @@ def restart_test():
     st.session_state.test_review_answers = []
     st.session_state.saved_test_id = None
 
+
 # --------------------------------
 # 6. STUDENT LOGIN & REGISTRATION
 # --------------------------------
 
 if st.session_state.current_user is None:
 
-    st.title("🧠 AptitudeAI")
-    st.subheader("Student Login / Registration")
-    st.write("Sign in to practise aptitude questions and track your personal progress.")
+    # --------------------------------
+    # LOGIN PAGE CUSTOM STYLING
+    # --------------------------------
 
-    login_tab, register_tab = st.tabs(["🔐 Student Login", "📝 New Student Registration"])
+    st.markdown("""
+    <style>
 
-    with login_tab:
-        with st.form("student_login_form"):
-            login_username = st.text_input("Username", key="login_username")
-            login_password = st.text_input(
-                "Password",
-                type="password",
-                key="login_password"
-            )
-            login_submit = st.form_submit_button(
-                "Login",
-                use_container_width=True
-            )
+        /* Main login page background */
+        .stApp {
+        background:
+            radial-gradient(circle at 10% 20%, #172554 0%, transparent 35%),
+            radial-gradient(circle at 90% 80%, #0e3a65 0%, transparent 35%),
+            #080f20;
+        }
 
-        if login_submit:
-            if not login_username.strip() or not login_password:
-                st.warning("Please enter both username and password.")
-            else:
-                user = database.verify_user(login_username, login_password)
+        /* Main branding section */
+        .login-brand {
+        padding: 65px 25px 35px 25px;
+        }
 
-                if user:
-                    st.session_state.current_user = user
-                    st.session_state.nav_page = "AI Doubt Solver"
-                    st.session_state.chat_messages = []
-                    st.session_state.active_conversation_id = None
-                    restart_test()
-                    st.success("Login successful!")
-                    st.rerun()
-                else:
-                    st.error("Invalid username or password.")
+        .login-logo {
+        font-size: 48px;
+        margin-bottom: 15px;
+        }
 
-    with register_tab:
-        with st.form("student_registration_form"):
-            register_username = st.text_input(
-                "Choose a username",
-                key="register_username"
-            )
-            register_password = st.text_input(
-                "Create a password",
-                type="password",
-                key="register_password"
-            )
-            confirm_password = st.text_input(
-                "Confirm password",
-                type="password",
-                key="confirm_password"
-            )
-            register_submit = st.form_submit_button(
-                "Create Account",
-                use_container_width=True
-            )
+       .login-brand h1 {
+        color: #f8fafc;
+        font-size: 48px;
+        font-weight: 800;
+        letter-spacing: -1.5px;
+        margin-bottom: 12px;
+        }
 
-        if register_submit:
-            if not register_username.strip() or not register_password:
-                st.warning("Please fill in all registration fields.")
-            elif register_password != confirm_password:
-                st.error("Passwords do not match.")
-            else:
-                success, message = database.register_user(
-                    register_username,
-                    register_password
+        .login-brand h1 span {
+        color: #38bdf8;
+        }
+
+        .login-tagline {
+        color: #94a3b8;
+        font-size: 17px;
+        line-height: 1.7;
+        max-width: 480px;
+        }
+
+        /* Feature cards */
+        .login-feature {
+        background: rgba(30, 41, 59, 0.55);
+        border: 1px solid rgba(96, 165, 250, 0.18);
+        border-radius: 14px;
+        padding: 15px 18px;
+        margin-top: 15px;
+        color: #e2e8f0;
+        font-size: 14px;
+        }
+
+       .login-feature span {
+        color: #38bdf8;
+        font-size: 19px;
+        margin-right: 10px;
+        }
+
+        /* Login heading */
+        .auth-heading {
+        text-align: center;
+        margin-bottom: 22px;
+        }
+
+       .auth-heading h2 {
+        color: #f8fafc;
+        font-size: 28px;
+        font-weight: 750;
+        margin-bottom: 8px;
+        }
+
+    .auth-heading p {
+        color: #94a3b8;
+        font-size: 14px;
+    }
+
+    /* Login card */
+    div[data-testid="stVerticalBlockBorderWrapper"] {
+        background: rgba(15, 23, 42, 0.78);
+        border: 1px solid rgba(96, 165, 250, 0.20);
+        border-radius: 20px;
+        padding: 25px;
+        box-shadow: 0 15px 50px rgba(0, 0, 0, 0.25);
+    }
+
+    /* Input fields */
+    div[data-testid="stTextInput"] input {
+        background: #111c32;
+        color: #f8fafc;
+        border: 1px solid #334155;
+        border-radius: 10px;
+        min-height: 45px;
+    }
+
+    div[data-testid="stTextInput"] input:focus {
+        border-color: #38bdf8;
+        box-shadow: 0 0 0 1px #38bdf8;
+    }
+
+    /* Buttons */
+    div[data-testid="stFormSubmitButton"] button {
+        background: linear-gradient(90deg, #2563eb, #0891b2);
+        color: white;
+        border: none;
+        border-radius: 10px;
+        min-height: 45px;
+        font-weight: 650;
+        transition: 0.2s ease;
+    }
+
+    div[data-testid="stFormSubmitButton"] button:hover {
+        background: linear-gradient(90deg, #1d4ed8, #0e7490);
+        border: none;
+        transform: translateY(-2px);
+    }
+
+    /* Tabs */
+    button[data-baseweb="tab"] {
+        color: #94a3b8;
+        font-weight: 600;
+    }
+
+    button[data-baseweb="tab"][aria-selected="true"] {
+        color: #38bdf8;
+    }
+
+    /* Labels */
+    div[data-testid="stTextInput"] label {
+        color: #cbd5e1;
+    }
+
+    /* Footer */
+    .login-footer {
+        text-align: center;
+        color: #64748b;
+        font-size: 12px;
+        padding-top: 22px;
+    }
+
+    </style>
+    """, unsafe_allow_html=True)
+
+    # --------------------------------
+    # TWO-COLUMN LOGIN LAYOUT
+    # --------------------------------
+
+    left_col, right_col = st.columns([1.1, 1], gap="large")
+
+  
+
+# --------------------------------
+# LEFT SIDE - BRANDING
+# --------------------------------
+
+    with left_col:
+
+       st.markdown("""
+<div class="login-brand">
+    <div class="login-logo">🧠</div>
+    <h1>Aptitude<span>AI</span></h1>
+    <p class="login-tagline">
+        Your journey to smarter preparation starts here.
+        Practise smarter, improve faster and achieve your goals
+        with your personal AI-powered aptitude assistant.
+    </p>
+    <div class="login-feature">
+        <span>🎯</span>
+        AI-generated aptitude questions
+    </div>
+    <div class="login-feature">
+        <span>📊</span>
+        Track your performance and progress
+    </div>
+    <div class="login-feature">
+        <span>🤖</span>
+        Personal AI doubt-solving assistant
+    </div>
+    <div class="login-feature">
+        <span>📚</span>
+        Review your previous test attempts
+    </div>
+</div>
+""", unsafe_allow_html=True)
+
+    # --------------------------------
+    # RIGHT SIDE - AUTHENTICATION
+    # --------------------------------
+
+    with right_col:
+
+        st.markdown("""
+        <div class="auth-heading">
+            <h2>Welcome Back!</h2>
+            <p>Sign in or create your account to continue.</p>
+        </div>
+        """, unsafe_allow_html=True)
+
+        login_tab, register_tab = st.tabs([
+            "🔐 Student Login",
+            "📝 Create Account"
+        ])
+
+        # --------------------------------
+        # STUDENT LOGIN
+        # --------------------------------
+
+        with login_tab:
+
+            st.markdown("#### Sign in to your account")
+
+            with st.form("student_login_form"):
+
+                login_username = st.text_input(
+                    "Username",
+                    placeholder="Enter your username",
+                    key="login_username"
                 )
 
-                if success:
-                    st.success(message + " You can now log in.")
-                else:
-                    st.error(message)
+                login_password = st.text_input(
+                    "Password",
+                    type="password",
+                    placeholder="Enter your password",
+                    key="login_password"
+                )
 
-    st.info("Your test history and performance dashboard will be private to your account.")
+                login_submit = st.form_submit_button(
+                    "Sign In →",
+                    use_container_width=True
+                )
+
+            if login_submit:
+
+                if not login_username.strip() or not login_password:
+
+                    st.warning(
+                        "Please enter both username and password."
+                    )
+
+                else:
+
+                    user = database.verify_user(
+                        login_username,
+                        login_password
+                    )
+
+                    if user:
+
+                        st.session_state.current_user = user
+                        st.session_state.nav_page = "AI Doubt Solver"
+                        st.session_state.chat_messages = []
+                        st.session_state.active_conversation_id = None
+
+                        restart_test()
+
+                        st.success("Login successful!")
+                        st.rerun()
+
+                    else:
+
+                        st.error("Invalid username or password.")
+
+        # --------------------------------
+        # NEW STUDENT REGISTRATION
+        # --------------------------------
+
+        with register_tab:
+
+            st.markdown("#### Create your AptitudeAI account")
+
+            with st.form("student_registration_form"):
+
+                register_username = st.text_input(
+                    "Choose a username",
+                    placeholder="Enter a username",
+                    key="register_username"
+                )
+
+                register_password = st.text_input(
+                    "Create a password",
+                    type="password",
+                    placeholder="At least 6 characters",
+                    key="register_password"
+                )
+
+                confirm_password = st.text_input(
+                    "Confirm password",
+                    type="password",
+                    placeholder="Re-enter your password",
+                    key="confirm_password"
+                )
+
+                register_submit = st.form_submit_button(
+                    "Create Account →",
+                    use_container_width=True
+                )
+
+            if register_submit:
+
+                if not register_username.strip() or not register_password:
+
+                    st.warning(
+                        "Please fill in all registration fields."
+                    )
+
+                elif register_password != confirm_password:
+
+                    st.error("Passwords do not match.")
+
+                else:
+
+                    success, message = database.register_user(
+                        register_username,
+                        register_password
+                    )
+
+                    if success:
+
+                        st.success(
+                            message + " You can now log in."
+                        )
+
+                    else:
+
+                        st.error(message)
+
+        st.markdown("""
+        <div class="login-footer">
+            🔒 Your account and test history remain private.
+            <br><br>
+            Powered by AptitudeAI
+        </div>
+        """, unsafe_allow_html=True)
+
     st.stop()
+
 
 
 
