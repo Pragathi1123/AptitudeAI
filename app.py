@@ -65,7 +65,10 @@ defaults = {
     "active_conversation_id": None,
     "nav_page": "AI Doubt Solver",
     "test_topic": "Quantitative Aptitude",
-    "test_difficulty": "Easy"
+    "test_difficulty": "Easy",
+    "test_review_answers": [],
+    "saved_test_id": None,
+    "selected_review_test_id": None,
 }
 
 for key, value in defaults.items():
@@ -343,6 +346,8 @@ def restart_test():
     st.session_state.deadline = None
     st.session_state.time_up = False
     st.session_state.result_saved = False
+    st.session_state.test_review_answers = []
+    st.session_state.saved_test_id = None
 
 # --------------------------------
 # 6. STUDENT LOGIN & REGISTRATION
@@ -729,6 +734,7 @@ def render_chat_interface():
 # TEST CONFIGURATION AND TEST PAGE
 # --------------------------------
 
+
 def render_test_page():
     st.markdown('<div class="main-title">📝 Aptitude Practice</div>', unsafe_allow_html=True)
     st.markdown('<p class="muted-text">Configure your test in the sidebar, then begin when you are ready.</p>', unsafe_allow_html=True)
@@ -767,6 +773,7 @@ def render_test_page():
             <p style="color:#cbd5e1;">Your test is personalized using your selected topic, question count and difficulty.</p>
         </div>
         """, unsafe_allow_html=True)
+
         c1, c2, c3 = st.columns(3)
         c1.metric("Questions", total_questions)
         c2.metric("Difficulty", difficulty)
@@ -780,76 +787,146 @@ def render_test_page():
     st.progress(min(attempted / total_questions, 1.0))
 
     if st.session_state.question is None and not st.session_state.test_finished:
+
         button_label = "🚀 Start Test" if st.session_state.question_id == 0 else "Generate Question"
-        if st.button(button_label, type="primary", use_container_width=True, disabled=attempted >= total_questions):
+
+        if st.button(
+            button_label,
+            type="primary",
+            use_container_width=True,
+            disabled=attempted >= total_questions
+        ):
             try:
                 with st.spinner("AptitudeAI is preparing your question..."):
                     question = generate_question(topic, difficulty, user_id)
                     st.session_state.question = question
+
                     if st.session_state.deadline is None:
                         st.session_state.deadline = time.time() + test_duration
+
                     st.session_state.question_id += 1
+
                 st.rerun()
+
             except Exception as error:
                 st.error(f"Unable to generate question: {error}")
 
     if st.session_state.question:
+
         q = st.session_state.question
+
         st.divider()
         st.subheader(f"Question {st.session_state.question_id} of {total_questions}")
         st.markdown(f"### {q['question']}")
 
         if not st.session_state.submitted and not st.session_state.test_finished:
+
             with st.form(key=f"answer_form_{st.session_state.question_id}"):
+
                 selected_answer = st.radio(
-                    "Choose your answer:", ["A", "B", "C", "D"],
+                    "Choose your answer:",
+                    ["A", "B", "C", "D"],
                     format_func=lambda option: f"{option}) {q['options'][option]}",
                     index=None
                 )
-                submit = st.form_submit_button("Submit Answer", type="primary", use_container_width=True)
+
+                submit = st.form_submit_button(
+                    "Submit Answer",
+                    type="primary",
+                    use_container_width=True
+                )
 
             if submit:
+
                 if st.session_state.deadline is not None and time.time() >= st.session_state.deadline:
+
                     st.session_state.test_finished = True
                     st.session_state.time_up = True
                     st.session_state.question = None
                     st.rerun()
+
                 elif selected_answer is None:
+
                     st.warning("Please select an option first.")
+
                 else:
+
                     st.session_state.user_answer = selected_answer
                     st.session_state.attempted += 1
                     st.session_state.submitted = True
+
+                    # Save question and selected answer for future review
+                    st.session_state.test_review_answers.append({
+                        "question_number": st.session_state.question_id,
+                        "question_text": q["question"],
+                        "options": q["options"],
+                        "selected_answer": selected_answer,
+                        "correct_answer": q["correct_option"],
+                        "explanation": q["explanation"],
+                        "is_correct": selected_answer == q["correct_option"]
+                    })
+
                     if selected_answer == q["correct_option"]:
                         st.session_state.score += 1
+
                     if st.session_state.attempted == total_questions:
                         st.session_state.test_finished = True
+
                     st.rerun()
 
         if st.session_state.submitted:
+
             if st.session_state.user_answer == q["correct_option"]:
                 st.success("🎉 Correct answer! Well done!")
+
             else:
                 correct = q["correct_option"]
                 st.error(f"Incorrect. Correct answer: {correct}) {q['options'][correct]}")
+
             st.info(f"**Explanation:** {q['explanation']}")
             st.write(f"Current score: **{st.session_state.score}/{total_questions}**")
 
             if not st.session_state.test_finished:
+
                 if st.button("➡️ Next Question", type="primary"):
+
                     try:
                         with st.spinner("Generating your next question..."):
-                            st.session_state.question = generate_question(topic, difficulty, user_id)
+
+                            st.session_state.question = generate_question(
+                                topic,
+                                difficulty,
+                                user_id
+                            )
+
                             st.session_state.submitted = False
                             st.session_state.user_answer = None
                             st.session_state.question_id += 1
+
                         st.rerun()
+
                     except Exception as error:
                         st.error(f"Unable to generate question: {error}")
 
+    # --------------------------------
+    # TEST COMPLETION AND DATABASE SAVE
+    # --------------------------------
+
     if st.session_state.test_finished:
+
         if not st.session_state.result_saved:
-            database.save_test_for_user(user_id, topic, difficulty, st.session_state.score, total_questions)
+
+            # Save test summary and all answered questions
+            test_id = database.save_test_for_user(
+                user_id,
+                topic,
+                difficulty,
+                st.session_state.score,
+                total_questions,
+                st.session_state.test_review_answers
+            )
+
+            st.session_state.saved_test_id = test_id
             st.session_state.result_saved = True
 
         attempted = st.session_state.attempted
@@ -860,20 +937,26 @@ def render_test_page():
 
         st.divider()
         st.header("🏆 Test Completed!")
+
         if st.session_state.time_up:
             st.warning("⏰ Time is up! Your test has ended.")
+
         a, b, c, d = st.columns(4)
+
         a.metric("Final score", f"{score}/{total_questions}")
         b.metric("Accuracy", f"{accuracy:.0f}%")
         c.metric("Correct", score)
         d.metric("Incorrect", incorrect)
+
         st.write("Test completion")
         st.progress(completion / 100)
 
         if accuracy >= 80:
             st.success("Excellent performance! Try a higher difficulty next time.")
+
         elif accuracy >= 60:
             st.info("Good work! Keep practising to improve your accuracy.")
+
         else:
             st.warning("Revise the concepts and practise more questions in this topic.")
 
@@ -881,27 +964,175 @@ def render_test_page():
             restart_test()
             st.rerun()
 
+
+
 # --------------------------------
 # PREVIOUS TESTS PAGE
 # --------------------------------
 
 def render_previous_tests():
-    st.markdown('<div class="main-title">📚 Previous Tests</div>', unsafe_allow_html=True)
-    st.markdown('<p class="muted-text">Review your previous aptitude test attempts.</p>', unsafe_allow_html=True)
-    history = database.get_history_for_user(user_id)
+
+    st.markdown(
+        '<div class="main-title">📚 Previous Tests</div>',
+        unsafe_allow_html=True
+    )
+
+    st.markdown(
+        '<p class="muted-text">Review your previous aptitude test attempts.</p>',
+        unsafe_allow_html=True
+    )
+
+    # Get previous tests along with their unique IDs
+    history = database.get_test_history_with_ids(user_id)
+
     if not history:
-        st.info("No previous tests yet. Complete your first aptitude test to see it here.")
+        st.info(
+            "No previous tests yet. Complete your first aptitude test to see it here."
+        )
         return
 
     st.metric("Total tests completed", len(history))
+
+    # Display previous test attempts
     for record in history:
-        topic_name, level, score, total, accuracy, completed_at = record
-        with st.expander(f"{topic_name}  •  {score}/{total}  •  {accuracy:.0f}%"):
+
+        test_id, topic_name, level, score, total, accuracy, completed_at = record
+
+        with st.expander(
+            f"{topic_name}  •  {score}/{total}  •  {accuracy:.0f}%"
+        ):
+
             c1, c2, c3 = st.columns(3)
+
             c1.metric("Score", f"{score}/{total}")
             c2.metric("Accuracy", f"{accuracy:.1f}%")
             c3.metric("Difficulty", level)
+
             st.caption(f"Completed: {completed_at}")
+
+            # Review button
+            if st.button(
+                "📖 Review Test",
+                key=f"review_test_{test_id}"
+            ):
+
+                st.session_state.selected_review_test_id = test_id
+                st.rerun()
+
+    # --------------------------------
+    # QUESTION-BY-QUESTION TEST REVIEW
+    # --------------------------------
+
+    selected_test_id = st.session_state.selected_review_test_id
+
+    if selected_test_id is not None:
+
+        st.divider()
+
+        st.markdown("## 📝 Test Review")
+
+        # Back button
+        if st.button("⬅ Back to Previous Tests"):
+
+            st.session_state.selected_review_test_id = None
+            st.rerun()
+
+        # Fetch questions belonging to the selected test
+        questions = database.get_test_questions(
+            selected_test_id,
+            user_id
+        )
+
+        if not questions:
+
+            st.info(
+                "Question-by-question review is not available "
+                "for tests completed before this feature was added."
+            )
+
+            return
+
+        st.write(
+            f"Total answered questions: {len(questions)}"
+        )
+
+        # Display every question and its answers
+        for question in questions:
+
+            (
+                question_number,
+                question_text,
+                option_a,
+                option_b,
+                option_c,
+                option_d,
+                selected_answer,
+                correct_answer,
+                explanation,
+                is_correct
+            ) = question
+
+            st.markdown(
+                f"### Question {question_number}"
+            )
+
+            st.write(question_text)
+
+            options = {
+                "A": option_a,
+                "B": option_b,
+                "C": option_c,
+                "D": option_d
+            }
+
+            # Display all four options
+            for option_key, option_text in options.items():
+
+                # Student selected the correct answer
+                if (
+                    option_key == selected_answer
+                    and option_key == correct_answer
+                ):
+
+                    st.success(
+                        f"**{option_key}. {option_text}** "
+                        "— Your answer ✓ | Correct answer ✓"
+                    )
+
+                # Student selected the wrong answer
+                elif option_key == selected_answer:
+
+                    st.error(
+                        f"**{option_key}. {option_text}** "
+                        "— Your answer ✗"
+                    )
+
+                # Display the actual correct answer
+                elif option_key == correct_answer:
+
+                    st.success(
+                        f"**{option_key}. {option_text}** "
+                        "— Correct answer ✓"
+                    )
+
+                else:
+
+                    st.write(
+                        f"{option_key}. {option_text}"
+                    )
+
+            # Display result
+            if is_correct:
+                st.success("Result: Correct")
+            else:
+                st.error("Result: Incorrect")
+
+            # Display explanation
+            st.info(
+                f"**Explanation:** {explanation}"
+            )
+
+            st.divider()
 
 # --------------------------------
 # ANALYTICS PAGE
